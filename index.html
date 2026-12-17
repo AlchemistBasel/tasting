@@ -100,6 +100,8 @@
   .btn:focus-visible,.chip:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
   .btn-row{display:flex;gap:10px}
   .btn-row .btn{margin-top:0}
+  .check{display:flex;gap:12px;align-items:flex-start;cursor:pointer;color:var(--text);font-size:.95rem;margin-top:16px}
+  .check input{width:20px;height:20px;flex:none;margin-top:2px;accent-color:var(--gold)}
   .error{color:var(--bad);text-align:center;margin-top:12px}
 
   /* ---------- Gast: Tinkturen ---------- */
@@ -260,7 +262,11 @@
   <div id="play-tinctures"></div>
   <div class="panel center hidden" id="play-done">
     <h2>Alles versiegelt</h2>
-    <p class="muted mt-s">Die Auflösung erscheint hier, sobald der Zeremonienmeister sie freigibt. Du kannst die Seite ruhig verlassen und später wieder öffnen.</p>
+    <div class="hidden" id="self-score">
+      <div class="score-big" style="margin:14px 0 4px"><span id="self-score-n"></span><small id="self-score-text"></small></div>
+      <p class="muted small">Welche du erkannt hast, siehst du bei der Auflösung am Schluss. Verrate es den anderen noch nicht.</p>
+    </div>
+    <p class="muted mt-s" id="done-text">Die Auflösung erscheint hier, sobald der Zeremonienmeister sie freigibt. Du kannst die Seite ruhig verlassen und später wieder öffnen.</p>
     <a class="btn ghost" href="https://quizcraft-kohl.vercel.app/" target="_blank" rel="noopener">Die Wartezeit mit dem Alchemist-Quiz überbrücken</a>
   </div>
 </div>
@@ -302,6 +308,8 @@
       <input type="text" id="spirits-input" value="Gin, Rum, Vodka, Ethanol, Whiskey, Mescal, Cognac" style="margin-bottom:16px">
       <div class="host-grid" id="host-mapping"></div>
       <button class="btn ghost" id="btn-addrow" type="button">+ Flasche hinzufügen</button>
+      <label class="check mt"><input type="checkbox" id="opt-selfscore" checked>
+        <span>Gäste sehen nach dem Versiegeln sofort ihre Punktzahl (z.B. «5 von 7 richtig»). Die Lösung selbst kommt erst bei der Auflösung.</span></label>
       <button class="btn" id="btn-create">Session eröffnen</button>
       <p class="error hidden" id="host-error"></p>
     </div>
@@ -675,6 +683,16 @@ function adoptGuest(code, meta, id, name){
   startPlay(name);
 }
 
+// Firebase (Gratisplan) erlaubt nur 100 gleichzeitige Verbindungen. Ein Handy,
+// das weggelegt wird, gibt seine Verbindung frei und holt sie beim Zurückkommen.
+let offlineTimer = null;
+document.addEventListener("visibilitychange", () => {
+  if(isHost || !guestId) return;
+  clearTimeout(offlineTimer);
+  if(document.hidden) offlineTimer = setTimeout(() => db.goOffline(), 20000);
+  else db.goOnline();
+});
+
 function startPlay(name){
   guestName = name;
   mySelections = lsGet(selKey()) || {};
@@ -756,7 +774,20 @@ function renderTinctures(){
     if(myAnswers[t.id]) i.classList.add("done");
     prog.appendChild(i);
   });
-  $("play-done").classList.toggle("hidden", !open || lockedCount !== TINCTURES.length);
+  const alles = lockedCount === TINCTURES.length;
+  $("play-done").classList.toggle("hidden", !alles);
+  // Punktzahl sofort, aber ohne zu verraten, welche Antworten richtig sind
+  const zeigen = alles && !!guestMeta?.selfScore && guestMeta?.solution;
+  $("self-score").classList.toggle("hidden", !zeigen);
+  if(zeigen){
+    let n = 0;
+    TINCTURES.forEach(t => { if(myAnswers[t.id]?.spirit === guestMeta.solution[t.id]) n++; });
+    $("self-score-n").textContent = n;
+    $("self-score-text").textContent = `von ${TINCTURES.length} richtig`;
+  }
+  $("done-text").textContent = zeigen
+    ? "Die ganze Auflösung mit Rangliste erscheint hier, sobald der Zeremonienmeister sie freigibt. Du kannst die Seite ruhig verlassen und später wieder öffnen."
+    : "Die Auflösung erscheint hier, sobald der Zeremonienmeister sie freigibt. Du kannst die Seite ruhig verlassen und später wieder öffnen.";
 }
 
 async function seal(tId){
@@ -933,7 +964,8 @@ async function createSession(){
   for(let i = 0; i < 5 && (await db.ref(`${ROOT}/${code}/meta`).get()).exists(); i++) code = makeCode();
 
   await db.ref(`${ROOT}/${code}/meta`).set({
-    createdAt: TS, state: "open", solution, tinctures, spirits: currentSpirits()
+    createdAt: TS, state: "open", solution, tinctures, spirits: currentSpirits(),
+    selfScore: $("opt-selfscore").checked
   });
   localStorage.setItem("tasting_host_session", code);
   attachHostSession(code);
