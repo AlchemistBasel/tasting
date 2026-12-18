@@ -264,8 +264,9 @@
     <h2>Alles versiegelt</h2>
     <div class="hidden" id="self-score">
       <div class="score-big" style="margin:14px 0 4px"><span id="self-score-n"></span><small id="self-score-text"></small></div>
-      <p class="muted small">Welche du erkannt hast, siehst du bei der Auflösung am Schluss. Verrate es den anderen noch nicht.</p>
+      <p class="muted small" id="self-score-hint">Welche du erkannt hast, siehst du bei der Auflösung am Schluss. Verrate es den anderen noch nicht.</p>
     </div>
+    <div class="hidden" id="self-solution" style="text-align:left;margin-top:10px"></div>
     <p class="muted mt-s" id="done-text">Die Auflösung erscheint hier, sobald der Zeremonienmeister sie freigibt. Du kannst die Seite ruhig verlassen und später wieder öffnen.</p>
     <a class="btn ghost" href="https://quizcraft-kohl.vercel.app/" target="_blank" rel="noopener">Die Wartezeit mit dem Alchemist-Quiz überbrücken</a>
   </div>
@@ -310,6 +311,8 @@
       <button class="btn ghost" id="btn-addrow" type="button">+ Flasche hinzufügen</button>
       <label class="check mt"><input type="checkbox" id="opt-selfscore" checked>
         <span>Gäste sehen nach dem Versiegeln sofort ihre Punktzahl (z.B. «5 von 7 richtig»). Die Lösung selbst kommt erst bei der Auflösung.</span></label>
+      <label class="check"><input type="checkbox" id="opt-instant" checked>
+        <span>Gäste sehen nach dem Versiegeln aller Tinkturen sofort die richtigen Antworten. Die Rangliste kommt weiterhin bei der Auflösung.</span></label>
       <button class="btn" id="btn-create">Session eröffnen</button>
       <p class="error hidden" id="host-error"></p>
     </div>
@@ -326,6 +329,8 @@
     <div class="panel">
       <h2>Gäste<span class="count-pill" id="host-guestcount">0</span></h2>
       <div id="host-guests" class="mt"><p class="muted">Noch niemand eingetreten.</p></div>
+      <label class="check"><input type="checkbox" id="live-instant">
+        <span>Richtige Antworten sofort zeigen, sobald ein Gast alles versiegelt hat</span></label>
     </div>
 
     <!-- Phase 1: offen -->
@@ -785,7 +790,29 @@ function renderTinctures(){
     $("self-score-n").textContent = n;
     $("self-score-text").textContent = `von ${TINCTURES.length} richtig`;
   }
-  $("done-text").textContent = zeigen
+  const loesung = alles && !!guestMeta?.instantSolution && guestMeta?.solution;
+  $("self-score-hint").textContent = loesung
+    ? "Bitte verrate die Lösung den anderen noch nicht."
+    : "Welche du erkannt hast, siehst du bei der Auflösung am Schluss. Verrate es den anderen noch nicht.";
+  const sol = $("self-solution");
+  sol.classList.toggle("hidden", !loesung);
+  if(loesung){
+    sol.innerHTML = `<h2 class="center" style="margin-bottom:6px">Die richtigen Antworten</h2>`;
+    TINCTURES.forEach(t => {
+      const my = myAnswers[t.id]?.spirit;
+      const correct = guestMeta.solution[t.id];
+      const ok = my === correct;
+      const r = document.createElement("div");
+      r.className = "rrow";
+      r.innerHTML = `<div class="top"><span class="t">${esc(t.label)}</span>
+        <span class="a ${ok?'ok':'bad'}">${my ? esc(my) : "keine Antwort"}${ok ? " ✓" : " ✗"}</span></div>
+        ${ok ? "" : `<div class="stat">Richtig: <strong class="ok">${esc(correct)}</strong></div>`}`;
+      sol.appendChild(r);
+    });
+  }
+  $("done-text").textContent = loesung
+    ? "Die Rangliste erscheint hier, sobald der Zeremonienmeister sie freigibt. Du kannst die Seite ruhig verlassen und später wieder öffnen."
+    : zeigen
     ? "Die ganze Auflösung mit Rangliste erscheint hier, sobald der Zeremonienmeister sie freigibt. Du kannst die Seite ruhig verlassen und später wieder öffnen."
     : "Die Auflösung erscheint hier, sobald der Zeremonienmeister sie freigibt. Du kannst die Seite ruhig verlassen und später wieder öffnen.";
 }
@@ -934,6 +961,7 @@ function initHost(){
   $("btn-reveal-all").onclick = () => setMeta({ state: "revealed", revealMode: "all", revealedCount: TINCTURES.length });
   $("btn-reveal-step").onclick = () => { hostShowsSolution = false; setMeta({ state: "revealing", revealMode: "step", revealedCount: 0 }); };
   $("btn-step-reveal").onclick = revealNextStep;
+  $("live-instant").onchange = e => { if(hostCode) setMeta({ instantSolution: e.target.checked }); };
   $("btn-step-next").onclick = () => { hostShowsSolution = false; renderHost(); };
   $("btn-step-final").onclick = () => setMeta({ state: "revealed" });
 }
@@ -965,7 +993,8 @@ async function createSession(){
 
   await db.ref(`${ROOT}/${code}/meta`).set({
     createdAt: TS, state: "open", solution, tinctures, spirits: currentSpirits(),
-    selfScore: $("opt-selfscore").checked
+    selfScore: $("opt-selfscore").checked,
+    instantSolution: $("opt-instant").checked
   });
   localStorage.setItem("tasting_host_session", code);
   attachHostSession(code);
@@ -1003,6 +1032,7 @@ function renderHost(){
 
   if(st === "open" || st === "locked"){
     renderHostGuests();
+    $("live-instant").checked = !!sessionData.meta.instantSolution;
     $("host-entry").classList.toggle("hidden", st === "locked");
     $("host-open-actions").classList.toggle("hidden", st !== "open");
     $("host-locked-actions").classList.toggle("hidden", st !== "locked");
